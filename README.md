@@ -1,31 +1,35 @@
-# RAG型チャットボット
+# RAG型チャットボット（中小製造業向け公開資料検索・根拠検証システム）
 
-公開されているPDF資料を検索し、資料の記述を根拠として回答するRAG型チャットボットです。
+公開されているPDF資料を検索し、資料の記述を根拠として回答するRAG型チャットボットです。  
+設計思想・アーキテクチャ選定理由・検証結果の詳細については、同封のレポート **`RAGによる文書検索・回答生成システムの設計と検証_最終提出版.pdf`**（全13ページ）をご参照ください。
 
-Python、Streamlit、Ollama、PostgreSQL、pgvectorを使用して開発しています。
+---
 
-## 1. プロジェクト概要
+## 1. 課題に対する前提・仮定とプロジェクト概要
 
-中小製造業の経営者・経営幹部を主な利用者として想定し、IPAなどの公的機関が公開する資料から、経営判断に必要な情報を検索・整理することを目的としています。
+本課題の自由度の高い要件に対し、実務での活用イメージと技術選定の妥当性を明確にするため、以下の前提・仮定を置いて設計・実装を行いました。
 
-公開資料には、業界動向や中小企業の取り組み、DX推進など、経営に役立つ情報が含まれています。一方で、必要な情報をPDFの中から探し出し、内容を確認するには時間と手間がかかります。
+### 想定した業務シーンと仮定の理由
+- **想定利用者・業務：** 中小製造業（従業員約100人規模）の経営者・経営幹部が、IPA（情報処理推進機構）などの公的機関が公開する調査白書（`DOC-001_ipa_dxwp2023-sme.pdf` 等）から、DX推進や業界動向に関する経営判断の根拠を検索・整理するシーンを想定しました。
+- **対象資料の仮定理由：** 経営判断に用いる調査資料では、単なる要約ではなく「従業員規模（例：100人以下）」「割合（%）」「比較条件（〜より高い・低い）」といった**数値・条件の正確性と出典ページの明示**が不可欠となるため、RAGの精度検証テーマとして採用しました。
+- **完全ローカル構成（Ollama + PostgreSQL）を採用した理由：** オープンソース・無料ツールの推奨要件を満たしつつ、将来的に企業の社内文書・経営課題を入力する運用を見据え、**外部APIへデータを送信しないオンプレミス完結型の構成**を前提としました。
 
-本システムでは、PDFから抽出した情報を検索可能な形式で保存し、利用者の質問に関連する箇所を検索します。検索結果をもとにLLMが回答を生成し、根拠となる資料のページ番号などを表示します。
+**開発状況：** Phase 1の基本機能および2段階回答生成・Pythonによる根拠検証ロジックを実装済み。実データを用いた精度検証と改善を継続しています。
 
-**開発状況：** Phase 1の基本機能を実装し、回答精度と根拠検証機能を継続的に改善中。
+---
 
 ## 2. 主な機能
 
-- PDFからのテキスト抽出
-- テキストの正規化とチャンク分割
-- OllamaによるEmbedding生成
-- PostgreSQL + pgvectorへのベクトル保存
-- 質問文のEmbedding生成
-- コサイン距離による類似チャンク検索
-- 検索結果を利用したLLMによる回答生成
-- 回答の根拠となる情報の抽出・検証
-- 回答と出典情報の表示
-- 根拠を確認できない場合の回答抑制
+- PDFからのテキスト抽出（ページ番号・見出し構造の保持）
+- テキストの正規化と意味のまとまりを考慮したチャンク分割
+- Ollama（`qwen3-embedding:0.6b`）による1024次元Embedding生成
+- PostgreSQL 17 + pgvector へのベクトル保存およびコサイン距離検索
+- **2段階回答生成とPythonによる厳格な根拠検証**
+  - **Stage 1：** LLMによる事実・引用の抽出 ＋ Pythonによる原文一致補正・数値整合性チェック
+  - **Stage 2：** 検証済みFactからの回答生成 ＋ Pythonによる条件・否定・推量表現の保持検証（不合格時はPython基準回答へフォールバック）
+- 出典情報（文書ID・ページ番号・チャンク番号）の明示と、根拠不十分時の回答抑制
+
+---
 
 ## 3. システム構成
 
@@ -33,296 +37,131 @@ Python、Streamlit、Ollama、PostgreSQL、pgvectorを使用して開発して�
 
 | 分類 | 技術 | 用途 |
 |---|---|---|
-| 言語 | Python | アプリケーション・検索・生成処理 |
-| UI | Streamlit | チャット画面 |
-| LLM実行環境 | Ollama | ローカルLLMの実行 |
-| LLM | qwen2.5:3b-instruct | 事実抽出・回答生成 |
-| Embeddingモデル | qwen3-embedding:0.6b | テキストのベクトル化 |
-| データベース | PostgreSQL 17 | チャンク・Embeddingの保存 |
-| ベクトル検索 | pgvector | ベクトル類似検索 |
+| 言語 | Python 3.13 | アプリケーション・検索・検証処理 |
+| UI | Streamlit | チャット画面・出典表示 |
+| LLM実行環境 | Ollama | ローカルLLM・Embeddingの実行 |
+| LLM | qwen2.5:3b-instruct | 事実抽出（Stage 1）・回答生成（Stage 2） |
+| Embeddingモデル | qwen3-embedding:0.6b | テキストのベクトル化（1024次元） |
+| データベース | PostgreSQL 17 + pgvector | チャンク・ベクトルの保存および類似検索 |
 | DB接続 | psycopg | PostgreSQLとの接続 |
 | PDF処理 | pypdf | PDFからのテキスト抽出 |
 | コンテナ | Docker Compose | PostgreSQL環境の構築 |
 
 ### RAGの処理フロー
 
-#### ① 文書取り込み
+1. **文書取り込み（`app/ingest/`）：** PDFからページ単位でテキストを抽出・正規化し、約500文字（オーバーラップ最大100文字）でチャンク分割後、Embeddingを生成してPostgreSQLへ登録します。
+2. **類似検索（`app/retrieval/search_chunks.py`）：** 質問文をベクトル化し、pgvectorのコサイン距離演算子 `<=>` を用いて上位5チャンクを取得します。
+3. **2段階回答生成・検証（`app/generation/generate_answer.py`）：**
+   - **Stage 1（事実抽出と引用補正）：** JSON Schemaで出力形式を制御しつつ事実と引用を抽出し、LLMが要約・省略した引用をPython側で原文どおりの文へ補正・照合します。
+   - **Stage 2（回答生成と検証）：** 関連するFactをグループ化して原文ベースの基準回答（skeleton）を作成したうえでLLMに回答文を生成させ、対象・比較対象・数値の対応や否定・程度・推量表現が損なわれていないかPythonで検証します（不合格時は基準回答へ安全にフォールバック）。
 
-- PDFからページ単位でテキストを抽出
-- ヘッダーやページ番号などを整理
-- 文章や段落のまとまりを考慮してチャンクに分割
-- OllamaでEmbeddingを生成
-- PostgreSQL + pgvectorに保存
+### チャンク分割・データベース仕様
 
-#### ② 質問・回答生成
+- **チャンク分割：** 基本サイズ約500文字・オーバーラップ最大100文字。ページ跨ぎを行わず、段落・文章・章見出しのまとまりを考慮して分割し、`document_id`・`page_number`・`chunk_number` を付与しています。
+- **テーブル構成（`docs/create_tables.sql`）：** `document_chunks` テーブルでチャンク本文（`content`）と1024次元ベクトル（`embedding`）を一元管理しています。
 
-- Streamlitで利用者が質問を入力
-- 質問文をEmbeddingに変換
-- pgvectorで質問に関連するチャンクを検索
-- 検索結果から回答に利用する事実を抽出
-- Python側で引用文や数値、条件などを検証
-- 検証済みの情報をもとにLLMが回答文を生成
-- 回答と出典情報をStreamlitに表示
+---
 
-### 検索方式
+## 4. ディレクトリ構成
 
-pgvectorのコサイン距離演算子 `<=>` を使用しています。
+    rag-chatbot/
+    ├── RAGによる文書検索・回答生成システムの設計と検証_最終提出版.pdf  # 設計・検証レポート（全13ページ）
+    ├── README.md                                          # 本ドキュメント
+    ├── streamlit_app.py                                   # Streamlit UIエントリポイント
+    ├── compose.yaml                                       # PostgreSQL 17 + pgvector コンテナ定義
+    ├── requirements.txt                                   # Python依存ライブラリ
+    ├── .env.example                                       # 環境変数テンプレート
+    ├── .gitignore                                         # Git除外設定
+    ├── app/
+    │   ├── generation/
+    │   │   └── generate_answer.py                         # 2段階回答生成・引用補正・根拠検証ロジック
+    │   ├── ingest/
+    │   │   ├── pdf_reader.py                              # PDFテキスト抽出
+    │   │   ├── chunker.py                                 # 正規化・チャンク分割
+    │   │   └── embed_chunks.py                            # Embedding生成・DB登録
+    │   └── retrieval/
+    │       └── search_chunks.py                           # pgvectorコサイン距離検索
+    ├── data/                                              # 入力PDF・中間出力格納フォルダ（Git管理外）
+    ├── docs/
+    │   ├── create_tables.sql                              # テーブル・インデックス定義DDL
+    │   ├── requirements.md                                # 要件定義メモ
+    │   ├── phase3_evaluation.md                           # 評価方針メモ
+    │   └── evaluations/                                   # 実機評価ログ
+    └── tests/                                             # 単体・結合・評価用テストスクリプト群
 
-質問文のEmbeddingと保存済みチャンクのEmbeddingを比較し、距離が小さい順に検索結果を取得します。
+---
 
-デフォルトの検索件数は上位5チャンクです。
+## 5. 環境構築・起動手順
 
-## 4. 回答生成における設計上の工夫
+### 動作前提環境
+- Windows 11 / Python 3.13系 / Docker Desktop / Ollama
 
-本プロジェクトでは、LLMに回答生成のすべてを任せるのではなく、LLMとPythonの役割を分離する設計を採用しています。
+### ① リポジトリの取得と仮想環境の作成
 
-### LLMの役割
+    git clone https://github.com/masae105/rag-chatbot.git
+    cd rag-chatbot
+    python -m venv .venv
+    .\.venv\Scripts\Activate.ps1
+    pip install -r requirements.txt
 
-- 資料から質問に関連する事実を抽出
-- 抽出した情報をもとに回答文を生成
+### ② 環境変数の設定
 
-### Pythonの役割
+`.env.example` をコピーして `.env` を作成し、`POSTGRES_PASSWORD` と `DATABASE_URL` のパスワード部分を任意の値に変更してください（実際のパスワードはGitHubに公開しないでください）。
 
-- 抽出された事実の検証
-- 原文引用との整合性確認
-- 数値や比較条件、否定表現などの確認
-- 出典情報の管理
-- 根拠が不十分な場合の回答抑制
+    Copy-Item .env.example .env
 
-また、LLMの出力にはJSON Schemaを利用し、事実抽出と回答生成の出力形式を制御しています。
+PowerShell上で環境変数を設定する場合は以下も実行します。
 
-このように処理を分離することで、回答の根拠を確認しやすくし、誤った情報を回答に含めるリスクの低減を目指しています。
+    $env:DATABASE_URL = "postgresql://rag_user:設定したパスワード@localhost:5433/rag_db"
 
-## 5. チャンク分割の仕様
+### ③ PostgreSQLの起動とテーブル作成
 
-現在の実装では、次の方針でチャンクを生成しています。
+Docker ComposeでPostgreSQL 17 + pgvectorコンテナ（ホスト側ポート `5433`）を起動し、テーブルを作成します。
 
-| 項目 | 内容 |
-|---|---|
-| 基本チャンクサイズ | 約500文字 |
-| オーバーラップ | 最大100文字 |
-| 分割単位 | 段落・文章の区切りを考慮 |
-| 章見出し | 本文との関係を考慮して分割 |
-| メタデータ | 文書ID・ページ番号・チャンク番号 |
+    docker compose up -d
+    Get-Content docs\create_tables.sql -Raw | docker exec -i rag-postgres psql -U rag_user -d rag_db
 
-単純な文字数による分割だけでなく、文章のまとまりをできるだけ保持することを意識しています。
+### ④ Ollamaモデルの準備
 
-## 6. データベース構成
+Ollamaを起動した状態で、以下の2モデルを取得します。
 
-PostgreSQLにpgvector拡張を導入し、`document_chunks` テーブルでチャンクとEmbeddingを管理しています。
+    ollama pull qwen2.5:3b-instruct
+    ollama pull qwen3-embedding:0.6b
 
-主なカラムは次のとおりです。
+### ⑤ PDFの配置とデータ登録
 
-| カラム | 内容 |
-|---|---|
-| id | 主キー |
-| document_id | 文書ID |
-| page_number | PDFのページ番号 |
-| chunk_number | チャンク番号 |
-| content | チャンク本文 |
-| embedding | 1024次元のベクトル |
-| created_at | 登録日時 |
+対象PDF（`DOC-001_ipa_dxwp2023-sme.pdf`）を `data/` フォルダに配置し、以下の順で実行します。
 
-テーブル定義は `docs/create_tables.sql` に記載しています。
+**1. PDFからテキストを抽出（確認用 `data/extracted_text.txt` を生成）**
 
-## 7. ディレクトリ構成
+    python -m app.ingest.pdf_reader
 
-```text
-rag-chatbot/
-├── app/
-│   ├── generation/
-│   │   └── generate_answer.py
-│   ├── ingest/
-│   │   ├── pdf_reader.py
-│   │   ├── chunker.py
-│   │   └── embed_chunks.py
-│   └── retrieval/
-│       └── search_chunks.py
-├── data/
-├── docs/
-│   ├── create_tables.sql
-│   ├── phase3_evaluation.md
-│   └── requirements.md
-├── streamlit_app.py
-├── compose.yaml
-├── requirements.txt
-├── .env.example
-├── .gitignore
-└── README.md
-```
+**2. チャンク分割（元PDFを読み込み、正規化・分割して `data/chunks.json` を生成）**
 
-## 8. 動作環境
+    python -m app.ingest.chunker
 
-以下の環境での開発を想定しています。
+**3. Embedding生成・DB登録（PostgreSQLへ登録）**
 
-- Windows 11
-- Python 3.13系
-- Docker Desktop
-- Ollama
-- PostgreSQL 17（Dockerコンテナ）
-- VS Code
+    python -m app.ingest.embed_chunks
 
-## 9. 環境構築・起動方法
+### ⑥ アプリケーションの起動
 
-### ① リポジトリの取得
+    streamlit run streamlit_app.py
 
-```powershell
-git clone https://github.com/masae105/rag-chatbot.git
-cd rag-chatbot
-```
+ブラウザに表示されるチャット画面から質問を入力できます。
 
-### ② Python仮想環境の作成
+---
 
-```powershell
-python -m venv .venv
-.\.venv\Scripts\Activate.ps1
-```
+## 6. 今後の拡張予定（Phase 2・Phase 3）
 
-### ③ Pythonライブラリのインストール
+- **Phase 2（複数資料の比較）：** 複数年度・複数資料間の共通点・相違点の整理と横断検索
+- **Phase 3（経営情報の整理支援）：** 経営課題に応じた公開情報の自動整理・比較レポート支援
 
-```powershell
-pip install -r requirements.txt
-```
+---
 
-### ④ 環境変数の設定
-
-`.env.example` をコピーして `.env` を作成します。
-
-```powershell
-Copy-Item .env.example .env
-```
-
-`.env` の `POSTGRES_PASSWORD` を任意の値に変更してください。
-
-実際のパスワードをGitHubに公開しないでください。
-
-### ⑤ PostgreSQLの起動
-
-```powershell
-docker compose up -d
-```
-
-Docker ComposeによってPostgreSQL 17とpgvectorを含むコンテナが起動します。
-
-接続ポートはホスト側の5433番です。
-
-### ⑥ データベースのテーブル作成
-
-以下のコマンドで、pgvector拡張とチャンク保存用テーブルを作成します。
-
-```powershell
-Get-Content docs\create_tables.sql -Raw | docker exec -i rag-postgres psql -U rag_user -d rag_db
-```
-
-### ⑦ DATABASE_URLの設定
-
-PowerShellで接続情報を設定します。
-
-```powershell
-$env:DATABASE_URL = "postgresql://rag_user:設定したパスワード@localhost:5433/rag_db"
-```
-
-### ⑧ Ollamaモデルの準備
-
-Ollamaを起動し、以下のモデルを取得します。
-
-```powershell
-ollama pull qwen2.5:3b-instruct
-ollama pull qwen3-embedding:0.6b
-```
-
-- qwen2.5:3b-instruct：事実抽出・回答生成
-- qwen3-embedding:0.6b：テキストのベクトル化（1024次元）
-
-### ⑨ PDFの配置とデータ登録
-
-対象PDFを `data` フォルダに配置します。
-
-現在の取り込みスクリプトでは、次のファイル名を使用しています。
-
-```text
-data/
-└── DOC-001_ipa_dxwp2023-sme.pdf
-```
-
-PDFのテキスト抽出、チャンク分割、Embedding生成・DB登録を順に実行します。
-
-**1. PDFからテキストを抽出**
-
-```powershell
-python -m app.ingest.pdf_reader
-```
-
-PDFのテキストを抽出し、確認用の `data/extracted_text.txt` を生成します。
-
-**2. チャンク分割**
-
-```powershell
-python -m app.ingest.chunker
-```
-
-PDFを読み込み、テキストの正規化とチャンク分割を行い、`data/chunks.json` を生成します。
-
-**3. Embedding生成・DB登録**
-
-```powershell
-python -m app.ingest.embed_chunks
-```
-
-チャンクのEmbeddingを生成し、PostgreSQLに登録します。
-
-※ `pdf_reader.py` と `chunker.py` は、それぞれPDFを読み込んで処理します。`chunker.py` は `extracted_text.txt` ではなく、元のPDFからチャンクを生成します。
-
-### ⑩ Streamlitの起動
-
-```powershell
-streamlit run streamlit_app.py
-```
-
-ブラウザに表示される画面から質問を入力できます。
-
-## 10. 評価・改善の取り組み
-
-回答の品質を高めるため、実際の質問を用いた評価と改善を継続しています。
-
-主な取り組みは次のとおりです。
-
-- 質問に対する検索結果の確認
-- 検索結果と回答内容の整合性確認
-- 事実抽出の精度改善
-- 引用文と原文の一致確認
-- 数値・比較条件・対象範囲の保持
-- 根拠が不十分な場合の回答抑制
-- LLMとPythonの処理責務の分離
-
-評価結果は、今後の改善に利用する開発記録として保存しています。
-
-## 11. 現在の開発状況と今後の予定
-
-### Phase 1：PDF検索と根拠付き回答
-
-基本機能を実装済みです。現在は回答精度と根拠検証機能を継続的に改善しています。
-
-### Phase 2：複数資料の比較
-
-今後の実装予定です。
-
-- 複数資料の共通点・相違点の整理
-- 年度ごとの情報の比較
-- 資料間の関連情報の抽出
-
-### Phase 3：経営情報の整理支援
-
-将来的な拡張予定です。
-
-- 経営課題に関係する公開情報の整理
-- 業界動向の把握支援
-- 経営判断に必要な情報の比較・整理
-
-## 12. 注意事項
+## 7. 注意事項
 
 - 本システムは開発・検証段階のプロジェクトです。
-- 生成された回答は必ず原資料を確認してください。
+- 生成された回答には誤りが含まれる可能性があるため、必ず画面に表示される出典ページ番号をもとに原資料をご確認ください。
 - 回答を経営判断や専門家の助言に代わるものとして利用することは想定していません。
-- PDFなどの元データや生成データは、このリポジトリには含めていません。
-- 利用する資料の著作権・利用条件を確認したうえで運用してください。
+- 著作権・利用条件への配慮から、元PDFおよび生成中間データはリポジトリに含めていません。利用する資料の著作権・利用条件を確認したうえで運用してください。
