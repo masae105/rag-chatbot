@@ -2,6 +2,11 @@ import streamlit as st
 
 from app.generation.comparator import compare_documents
 from app.generation.generate_answer import generate_answer
+from app.generation.report_builder import (
+    REPORT_TEMPLATES,
+    build_management_report,
+    decompose_business_issue,
+)
 from app.retrieval.search_chunks import list_document_ids, search_chunks
 
 
@@ -18,12 +23,18 @@ if "pending_mode" not in st.session_state:
     st.session_state.pending_mode = None
 if "pending_document_ids" not in st.session_state:
     st.session_state.pending_document_ids = []
+if "management_report" not in st.session_state:
+    st.session_state.management_report = None
+if "management_report_queries" not in st.session_state:
+    st.session_state.management_report_queries = []
+if "management_report_error" not in st.session_state:
+    st.session_state.management_report_error = None
 
 
 available_document_ids = list_document_ids()
 mode = st.sidebar.radio(
     "モード",
-    ["通常質問", "資料比較"],
+    ["通常質問", "資料比較", "経営課題レポート生成"],
     key="mode",
 )
 selected_document_ids = st.sidebar.multiselect(
@@ -83,6 +94,34 @@ def display_comparison(comparison):
             st.info("資料固有の記載は確認できませんでした。")
 
 
+def display_management_report(report):
+    st.subheader("論点ごとの根拠状況")
+    for section in report["sections"]:
+        status = section["status"]
+        status_label = "✅ found" if status == "found" else "⚠️ not_found"
+        with st.expander(f"{status_label} — {section['sub_query']}"):
+            if status == "found":
+                comparison = section.get("comparison") or {}
+                summary = comparison.get("summary_markdown")
+                if summary:
+                    st.markdown(summary)
+                sources = section.get("sources", [])
+                if sources:
+                    st.caption(f"出典: {format_sources(sources)}")
+            else:
+                st.warning(section.get("message", "資料に記載なし（要別途調査）"))
+
+    st.subheader("レポートプレビュー")
+    st.markdown(report["report_markdown"])
+    st.download_button(
+        "Markdownをダウンロード",
+        data=report["report_markdown"].encode("utf-8"),
+        file_name="management_report.md",
+        mime="text/markdown; charset=utf-8",
+        key="download_management_report",
+    )
+
+
 def display_message(message):
     with st.chat_message(message["role"]):
         st.markdown(message["content"])
@@ -101,10 +140,85 @@ def display_message(message):
 for chat_message in st.session_state.messages:
     display_message(chat_message)
 
-question = st.chat_input(
-    "質問を入力してください",
-    disabled=st.session_state.processing,
-)
+if mode == "経営課題レポート生成":
+    st.header("経営課題レポート生成")
+    template_names = ["自由入力", *REPORT_TEMPLATES]
+    template_name = st.selectbox(
+        "調査テンプレート",
+        options=template_names,
+        key="report_template",
+    )
+    issue = st.text_area(
+        "経営課題",
+        placeholder="例：製造現場でのDX推進について、導入状況や課題を整理したい",
+        help="テンプレートを選んだ場合は、課題の詳細を入力できます。空欄ならテンプレート名を課題として使います。",
+        key="report_issue",
+    )
+    preview_clicked = st.button(
+        "論点に分解してプレビュー",
+        key="preview_report_queries",
+    )
+    generate_clicked = st.button(
+        "レポートを生成",
+        type="primary",
+        key="generate_management_report",
+    )
+
+    if preview_clicked or generate_clicked:
+        st.session_state.management_report = None
+        st.session_state.management_report_queries = []
+        st.session_state.management_report_error = None
+        template_key = REPORT_TEMPLATES.get(template_name)
+        report_issue = issue.strip() or (
+            template_name if template_key is not None else issue
+        )
+        try:
+            sub_queries = decompose_business_issue(issue, template_key=template_key)
+            st.session_state.management_report_queries = sub_queries
+            if generate_clicked:
+                def report_search_fn(query, document_ids=None):
+                    target_document_ids = (
+                        document_ids or available_document_ids or None
+                    )
+                    limit = 5 * len(target_document_ids) if target_document_ids else 5
+                    return search_chunks(
+                        query,
+                        limit=limit,
+                        document_ids=target_document_ids,
+                    )
+
+                st.session_state.management_report = build_management_report(
+                    report_issue,
+                    sub_queries,
+                    report_search_fn,
+                    document_ids=selected_document_ids or None,
+                )
+        except Exception as error:
+            st.session_state.management_report_error = str(error)
+
+    if st.session_state.management_report_error:
+        st.error(
+            "レポートを処理できませんでした: "
+            f"{st.session_state.management_report_error}"
+        )
+
+    if st.session_state.management_report_queries:
+        st.subheader("調査論点")
+        for index, sub_query in enumerate(
+            st.session_state.management_report_queries,
+            start=1,
+        ):
+            st.markdown(f"{index}. {sub_query}")
+
+    if st.session_state.management_report is not None:
+        display_management_report(st.session_state.management_report)
+
+question = None
+if mode != "経営課題レポート生成":
+    question = st.chat_input(
+        "質問を入力してください",
+        disabled=st.session_state.processing,
+    )
 
 if question and question.strip() and not st.session_state.processing:
     user_message = {"role": "user", "content": question}
