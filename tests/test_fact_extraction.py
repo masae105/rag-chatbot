@@ -68,36 +68,35 @@ class DirectAnswerTests(unittest.TestCase):
             },
             ensure_ascii=False,
         )
-        stage2_response = response_json(
-            [
-                claim(
-                    "従業員100人以下の企業では、DX取組割合が低いです。",
-                    "資料1",
-                    CHUNKS[0]["content"],
-                ),
-                claim(
-                    "従業員101人以上の企業では、DX取組割合が高いです。",
-                    "資料2",
-                    CHUNKS[1]["content"],
-                ),
-            ]
-        )
+        stage2_responses = [
+            json.dumps(
+                {"text": "従業員100人以下の企業では、DX取組割合が低いです。"},
+                ensure_ascii=False,
+            ),
+            json.dumps(
+                {"text": "従業員101人以上の企業では、DX取組割合が高いです。"},
+                ensure_ascii=False,
+            ),
+        ]
 
         with patch(
             "app.generation.generate_answer._call_ollama",
-            side_effect=[stage1_response, stage2_response],
+            side_effect=[stage1_response, *stage2_responses],
         ) as call_ollama:
             result = generate_answer("DX取組状況は？", CHUNKS)
 
-        self.assertEqual(call_ollama.call_count, 2)
+        self.assertEqual(call_ollama.call_count, 3)
         stage1_prompt, stage1_schema = call_ollama.call_args_list[0].args
         stage2_prompt, stage2_schema = call_ollama.call_args_list[1].args
+        second_stage2_prompt, second_stage2_schema = call_ollama.call_args_list[2].args
         self.assertIn("DX取組状況は？", stage1_prompt)
         self.assertIn("[資料1]\n" + CHUNKS[0]["content"], stage1_prompt)
         self.assertIn("[資料2]\n" + CHUNKS[1]["content"], stage1_prompt)
         self.assertEqual(stage1_schema, FACTS_RESPONSE_SCHEMA)
         self.assertIn("DX取組状況は？", stage2_prompt)
         self.assertEqual(stage2_schema, ANSWER_RESPONSE_SCHEMA)
+        self.assertIn("従業員101人以上", second_stage2_prompt)
+        self.assertEqual(second_stage2_schema, ANSWER_RESPONSE_SCHEMA)
         self.assertEqual(
             result["answer"],
             "従業員100人以下の企業では、DX取組割合が低いです[資料1]。\n"
@@ -173,7 +172,7 @@ class DirectAnswerTests(unittest.TestCase):
             ],
         )
 
-    def test_stage2_with_no_valid_claims_falls_back_to_verbatim_chunks(self):
+    def test_stage2_with_no_valid_claim_falls_back_to_verified_baseline(self):
         stage1_response = json.dumps(
             {
                 "facts": [
@@ -189,15 +188,16 @@ class DirectAnswerTests(unittest.TestCase):
         )
         with patch(
             "app.generation.generate_answer._call_ollama",
-            side_effect=[stage1_response, '{"claims": []}'],
+            side_effect=[
+                stage1_response,
+                json.dumps({"text": ""}, ensure_ascii=False),
+            ],
         ):
             result = generate_answer("質問", CHUNKS)
 
         self.assertEqual(
             result["answer"],
-            "確認できた関連資料の原文を表示します。\n\n"
-            f"[資料1] 文書ID: doc-1 / ページ: 3 / チャンク: 1\n{CHUNKS[0]['content']}\n\n"
-            f"[資料2] 文書ID: doc-2 / ページ: 5 / チャンク: 2\n{CHUNKS[1]['content']}",
+            "従業員100人以下の企業では、DX取組割合が低い[資料1]。",
         )
         self.assertEqual(
             result["sources"],
@@ -207,12 +207,6 @@ class DirectAnswerTests(unittest.TestCase):
                     "document_id": "doc-1",
                     "page_number": 3,
                     "chunk_number": 1,
-                },
-                {
-                    "reference": "資料2",
-                    "document_id": "doc-2",
-                    "page_number": 5,
-                    "chunk_number": 2,
                 },
             ],
         )
@@ -349,7 +343,7 @@ class Stage1FactExtractionTests(unittest.TestCase):
                 {
                     "topic": "組織連携",
                     "reference": "資料1",
-                    "quote": "DX成果なしの企業で3割5分、DX成果ありの企業で6割前後と差が見られる。",
+                    "quote": "従業員100人以下の企業では、DX成果なしの企業で3割5分、DX成果ありの企業で6割前後と差が見られる。",
                     "fact": "DX成果なしは3割5分、DX成果ありは6割前後である。",
                 },
                 {
@@ -396,24 +390,23 @@ class Stage2AnswerGenerationTests(unittest.TestCase):
         ]
 
     def test_stage2_prompt_and_valid_answer_formatting(self):
-        raw_stage2 = response_json(
-            [
-                claim(
-                    "組織連携の実施割合は、DX成果なしの企業で3割5分、DX成果ありの企業で6割前後と差が見られます。",
-                    "資料1",
-                    "DX成果なしの企業で3割5分、DX成果ありの企業で6割前後と差が見られる。",
-                ),
-                claim(
-                    "推進体制とDXの成果の関係は顕著ではありません。",
-                    "資料2",
-                    "推進体制とDXの成果の関係は顕著ではない。",
-                ),
-            ]
-        )
+        raw_stage2_responses = [
+            json.dumps(
+                {
+                    "text": "DX成果なしの企業では3割5分、"
+                    "DX成果ありの企業では6割前後と差が見られます。"
+                },
+                ensure_ascii=False,
+            ),
+            json.dumps(
+                {"text": "推進体制とDXの成果の関係は顕著ではありません。"},
+                ensure_ascii=False,
+            ),
+        ]
 
         with patch(
             "app.generation.generate_answer._call_ollama",
-            return_value=raw_stage2,
+            side_effect=raw_stage2_responses,
         ) as call_ollama:
             result = _generate_answer_from_facts(
                 "従業員100人以下の企業では、組織連携や推進体制にどのような違いがありますか？",
@@ -421,28 +414,24 @@ class Stage2AnswerGenerationTests(unittest.TestCase):
                 self.source_by_reference,
             )
 
-        call_ollama.assert_called_once()
-        prompt, schema = call_ollama.call_args.args
+        self.assertEqual(call_ollama.call_count, 2)
+        prompt, schema = call_ollama.call_args_list[0].args
+        second_prompt, second_schema = call_ollama.call_args_list[1].args
         self.assertEqual(schema, ANSWER_RESPONSE_SCHEMA)
+        self.assertEqual(second_schema, ANSWER_RESPONSE_SCHEMA)
         self.assertIn(
-            "[根拠1]\n"
-            "観点(topic): 組織連携\n"
-            "資料番号(reference): 資料1\n"
-            "原文引用(quote): DX成果なしの企業で3割5分、DX成果ありの企業で6割前後と差が見られる。\n"
-            "事実の要約(fact): DX成果なしは3割5分、DX成果ありは6割前後である。",
+            "原文引用: DX成果なしの企業で3割5分、DX成果ありの企業で6割前後と差が見られる。\n"
+            "事実: DX成果なしは3割5分、DX成果ありは6割前後である。",
             prompt,
         )
         self.assertIn(
-            "[根拠2]\n"
-            "観点(topic): 推進体制\n"
-            "資料番号(reference): 資料2\n"
-            "原文引用(quote): 推進体制とDXの成果の関係は顕著ではない。\n"
-            "事実の要約(fact): 推進体制とDXの成果の関係は顕著ではない。",
-            prompt,
+            "原文引用: 推進体制とDXの成果の関係は顕著ではない。\n"
+            "事実: 推進体制とDXの成果の関係は顕著ではない。",
+            second_prompt,
         )
         self.assertEqual(
             result["answer"],
-            "組織連携の実施割合は、DX成果なしの企業で3割5分、DX成果ありの企業で6割前後と差が見られます[資料1]。\n"
+            "DX成果なしの企業では3割5分、DX成果ありの企業では6割前後と差が見られます[資料1]。\n"
             "推進体制とDXの成果の関係は顕著ではありません[資料2]。",
         )
         self.assertEqual(
@@ -473,19 +462,12 @@ class Stage2AnswerGenerationTests(unittest.TestCase):
                 "fact": None,
             },
         ]
-        raw_stage2 = response_json(
-            [
-                claim(
-                    "組織連携の実施割合は、DX成果なしの企業で3割5分、DX成果ありの企業で6割前後です。",
-                    "資料1",
-                    "DX成果なしの企業で3割5分、DX成果ありの企業で6割前後と差が見られる。",
-                ),
-                claim(
-                    "推進体制とDXの成果の関係は顕著ではありません。",
-                    "資料2",
-                    "推進体制とDXの成果の関係は顕著ではない。",
-                ),
-            ]
+        raw_stage2 = json.dumps(
+            {
+                "text": "DX成果なしの企業では3割5分、"
+                "DX成果ありの企業では6割前後です。"
+            },
+            ensure_ascii=False,
         )
 
         with patch(
@@ -503,7 +485,8 @@ class Stage2AnswerGenerationTests(unittest.TestCase):
         self.assertNotIn("推進体制とDXの成果の関係は顕著ではない。", prompt)
         self.assertEqual(
             result["answer"],
-            "組織連携の実施割合は、DX成果なしの企業で3割5分、DX成果ありの企業で6割前後です[資料1]。",
+            "DX成果なしの企業では3割5分、"
+            "DX成果ありの企業では6割前後です[資料1]。",
         )
         self.assertEqual(
             result["sources"],
@@ -530,20 +513,15 @@ class Stage2AnswerGenerationTests(unittest.TestCase):
         self.assertIn(self.source_by_reference["資料1"]["content"], fallback_result["answer"])
         self.assertIn(self.source_by_reference["資料2"]["content"], fallback_result["answer"])
 
-    def test_stage2_discards_citation_not_present_in_stage1(self):
-        raw_stage2 = response_json(
-            [
-                claim(
-                    "資料2の別の一文に基づく主張です。",
-                    "資料2",
-                    "また、別の一文も記載されている。",
-                )
-            ]
+    def test_stage2_rejects_unverified_claim_and_uses_verified_baseline(self):
+        raw_stage2 = json.dumps(
+            {"text": "未知の研究機関で20%増加しました。"},
+            ensure_ascii=False,
         )
 
         with patch(
             "app.generation.generate_answer._call_ollama",
-            return_value=raw_stage2,
+            side_effect=[raw_stage2, raw_stage2],
         ):
             result = _generate_answer_from_facts(
                 "質問",
@@ -551,35 +529,31 @@ class Stage2AnswerGenerationTests(unittest.TestCase):
                 self.source_by_reference,
             )
 
-        self.assertNotIn("資料2の別の一文に基づく主張です。", result["answer"])
-        self.assertIn("確認できた関連資料の原文を表示します。", result["answer"])
-        self.assertIn(self.source_by_reference["資料1"]["content"], result["answer"])
-        self.assertIn(self.source_by_reference["資料2"]["content"], result["answer"])
+        self.assertNotIn("20%", result["answer"])
+        self.assertIn("DX成果なしの企業で3割5分", result["answer"])
+        self.assertIn("推進体制とDXの成果の関係は顕著ではない", result["answer"])
 
     def test_organization_collaboration_numbers_are_not_reused_for_promotion_structure(self):
-        raw_stage2 = response_json(
-            [
-                claim(
-                    "組織連携の実施割合は、DX成果なしの企業で3割5分、DX成果ありの企業で6割前後です。",
-                    "資料1",
-                    "DX成果なしの企業で3割5分、DX成果ありの企業で6割前後と差が見られる。",
-                ),
-                claim(
-                    "推進体制はDX成果なしで3割5分、DX成果ありで6割前後であり、関係は顕著ではありません。",
-                    "資料2",
-                    "推進体制とDXの成果の関係は顕著ではない。",
-                ),
-                claim(
-                    "従業員100人以下の企業では、推進体制とDXの成果の関係は顕著ではありません。",
-                    "資料2",
-                    "推進体制とDXの成果の関係は顕著ではない。",
-                ),
-            ]
-        )
+        raw_stage2_responses = [
+            json.dumps(
+                {
+                    "text": "DX成果なしの企業では3割5分、"
+                    "DX成果ありの企業では6割前後です。"
+                },
+                ensure_ascii=False,
+            ),
+            json.dumps(
+                {
+                    "text": "推進体制はDX成果なしで3割5分、"
+                    "DX成果ありで6割前後であり、関係は顕著ではありません。"
+                },
+                ensure_ascii=False,
+            ),
+        ]
 
         with patch(
             "app.generation.generate_answer._call_ollama",
-            return_value=raw_stage2,
+            side_effect=raw_stage2_responses,
         ):
             result = _generate_answer_from_facts(
                 "従業員100人以下の企業では、組織連携や推進体制にどのような違いがありますか？",
@@ -589,7 +563,8 @@ class Stage2AnswerGenerationTests(unittest.TestCase):
 
         self.assertEqual(
             result["answer"],
-            "組織連携の実施割合は、DX成果なしの企業で3割5分、DX成果ありの企業で6割前後です[資料1]。",
+            "DX成果なしの企業では3割5分、DX成果ありの企業では6割前後です[資料1]。\n"
+            "推進体制とDXの成果の関係は顕著ではない[資料2]。",
         )
         self.assertEqual(
             result["sources"],
@@ -599,7 +574,13 @@ class Stage2AnswerGenerationTests(unittest.TestCase):
                     "document_id": "doc-1",
                     "page_number": 3,
                     "chunk_number": 1,
-                }
+                },
+                {
+                    "reference": "資料2",
+                    "document_id": "doc-2",
+                    "page_number": 5,
+                    "chunk_number": 2,
+                },
             ],
         )
 
@@ -832,29 +813,27 @@ class Step3QualityVerificationTests(unittest.TestCase):
                 "content": scope_quote,
             },
         }
-        bad_stage2 = response_json(
-            [
-                claim(
-                    "DXの成果が出ている割合には、従業員規模によって違いがあります。",
-                    "資料2",
-                    scope_quote,
-                ),
-                claim(
-                    "具体的な数値は記載されていません。",
-                    "資料2",
-                    scope_quote,
-                ),
-            ]
+        baseline = (
+            "従業員100人以下の企業について、DXに関係する取組内容について、"
+            "それぞれ「DX取組なし」「DX成果なし」「DX成果あり」の3区分に分けて"
+            "比較した結果を図表-3に示す[資料2]。"
         )
-        with patch(
-            "app.generation.generate_answer._call_ollama",
-            return_value=bad_stage2,
+        for invalid_text in (
+            "DXの成果が出ている割合には、従業員規模によって違いがあります。",
+            "具体的な数値は記載されていません。",
         ):
-            result = _generate_answer_from_facts(question, verified_facts, sources)
+            with self.subTest(invalid_text=invalid_text), patch(
+                "app.generation.generate_answer._call_ollama",
+                return_value=json.dumps(
+                    {"text": invalid_text},
+                    ensure_ascii=False,
+                ),
+            ):
+                result = _generate_answer_from_facts(question, verified_facts, sources)
 
-        self.assertNotIn("違いがあります", result["answer"])
-        self.assertNotIn("具体的な数値は記載されていません", result["answer"])
-        self.assertIn("確認できた関連資料の原文を表示します。", result["answer"])
+            self.assertNotIn("違いがあります", result["answer"])
+            self.assertNotIn("具体的な数値は記載されていません", result["answer"])
+            self.assertEqual(result["answer"], baseline)
 
     def test_ambiguous_mapping_falls_back_to_python_baseline(self):
         question = "A社とB社の割合は？"

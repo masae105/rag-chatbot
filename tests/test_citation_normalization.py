@@ -26,19 +26,7 @@ class CitationNormalizationTests(unittest.TestCase):
             ensure_ascii=False,
         )
         response = json.dumps(
-            {
-                "claims": [
-                    {
-                        "text": "AI活用で成果が出ました。",
-                        "citations": [
-                            {
-                                "reference": "資料1",
-                                "quote": "AI 活用が、成果を上げた。",
-                            }
-                        ],
-                    }
-                ]
-            },
+            {"text": "AI活用で成果が出ました。"},
             ensure_ascii=False,
         )
         with patch(

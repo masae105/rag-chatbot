@@ -6,7 +6,7 @@ from app.generation.generate_answer import generate_answer
 
 
 class SourceCitationTests(unittest.TestCase):
-    def test_only_sources_with_valid_quotes_are_returned(self):
+    def test_answer_sources_come_from_stage1_verified_quotes(self):
         chunks = [
             {
                 "document_id": "doc-1",
@@ -40,42 +40,21 @@ class SourceCitationTests(unittest.TestCase):
             },
             ensure_ascii=False,
         )
-        response = json.dumps(
-            {
-                "claims": [
-                    {
-                        "text": "DX取組割合は従業員規模が小さいほど低いです。",
-                        "citations": [
-                            {
-                                "reference": "資料1",
-                                "quote": chunks[0]["content"],
-                            },
-                            {
-                                "reference": "資料2",
-                                "quote": "本文にない引用です。",
-                            },
-                        ],
-                    },
-                    {
-                        "text": "無関係な主張です。",
-                        "citations": [
-                            {
-                                "reference": "資料2",
-                                "quote": chunks[1]["content"],
-                            }
-                        ],
-                    },
-                ]
-            },
-            ensure_ascii=False,
-        )
+        responses = [
+            json.dumps(
+                {"text": "DX取組割合は従業員規模が小さいほど低いです。"},
+                ensure_ascii=False,
+            ),
+            json.dumps({"text": "無関係な主張です。"}, ensure_ascii=False),
+        ]
 
         with patch(
             "app.generation.generate_answer._call_ollama",
-            side_effect=[stage1_response, response],
-        ):
+            side_effect=[stage1_response, *responses],
+        ) as call_ollama:
             result = generate_answer("質問", chunks)
 
+        self.assertEqual(call_ollama.call_count, 3)
         self.assertEqual(
             result["sources"],
             [

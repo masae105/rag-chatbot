@@ -47,11 +47,21 @@ def _candidate_sentences_from_chunk(chunk_text):
     if not isinstance(chunk_text, str) or not chunk_text.strip():
         return []
     candidates = []
-    for line in chunk_text.splitlines():
-        line = line.strip()
-        if not line:
+    text_blocks = []
+    current_lines = []
+    for raw_line in chunk_text.splitlines():
+        line = raw_line.strip()
+        if not line or _is_heading_only_quote(line):
+            if current_lines:
+                text_blocks.append("\n".join(current_lines))
+                current_lines = []
             continue
-        for sent in re.split(r"(?<=[。！？!?])", line):
+        current_lines.append(line)
+    if current_lines:
+        text_blocks.append("\n".join(current_lines))
+
+    for text_block in text_blocks:
+        for sent in re.split(r"(?<=[。！？!?])", text_block):
             sent = sent.strip()
             if not sent or _is_heading_only_quote(sent):
                 continue
@@ -145,17 +155,16 @@ def _resolve_verbatim_quote(
             if filtered_sents:
                 combined = "".join(filtered_sents)
                 if _is_valid_citation(ref, combined, source_by_reference):
-                    if not (has_fact and _has_unsupported_numbers(fact, combined)):
-                        norm_comb = _normalize_for_evidence_match(combined)
-                        neg_ok = not any(
-                            not any(
-                                _normalize_for_evidence_match(v) in norm_comb
-                                for v in NEGATION_DEGREE_VARIANTS.get(neg, (neg,))
-                            )
-                            for neg in fact_neg_markers
+                    norm_comb = _normalize_for_evidence_match(combined)
+                    neg_ok = not any(
+                        not any(
+                            _normalize_for_evidence_match(v) in norm_comb
+                            for v in NEGATION_DEGREE_VARIANTS.get(neg, (neg,))
                         )
-                        if neg_ok:
-                            return ref, combined
+                        for neg in fact_neg_markers
+                    )
+                    if neg_ok:
+                        return ref, combined
 
     # 段階B: LLMがquoteを要約・省略した場合、fact_terms（70%以上かつ2語以上）でチャンク内の単一原文文を特定
     best_match = None
