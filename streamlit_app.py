@@ -1,4 +1,5 @@
 import streamlit as st
+from dotenv import load_dotenv
 
 from app.generation.comparator import compare_documents
 from app.generation.generate_answer import generate_answer
@@ -8,6 +9,9 @@ from app.generation.report_builder import (
     decompose_business_issue,
 )
 from app.retrieval.search_chunks import list_document_ids, search_chunks
+
+
+load_dotenv()
 
 
 st.set_page_config(page_title="RAGチャットボット", page_icon="💬")

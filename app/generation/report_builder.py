@@ -41,6 +41,9 @@ _TEMPLATE_KEYS = {
     for key, template in _TEMPLATES.items()
     for alias in (key, *template["aliases"])
 }
+REPORT_TEMPLATES = {
+    template["title"]: key for key, template in _TEMPLATES.items()
+}
 _GENERIC_TOPICS = (
     "現状・導入状況と最近の推移",
     "主な課題・実施を妨げる要因",
@@ -48,7 +51,40 @@ _GENERIC_TOPICS = (
     "企業規模・業種・地域などの条件による違い",
     "活用できる公的支援策・具体的な事例",
 )
+_ISSUE_ENDINGS = (
+    "を整理したい",
+    "について知りたい",
+    "について調べたい",
+    "を知りたい",
+    "を調査したい",
+    "を把握したい",
+    "を確認したい",
+    "を調べたい",
+    "を分析したい",
+)
 _NOT_FOUND_MESSAGE = "資料に記載なし（要別途調査）"
+_TIMEOUT_MESSAGE = "取得失敗（タイムアウト）"
+_ERROR_MESSAGE = "取得失敗（一時エラー）"
+
+
+def _is_timeout_error(error):
+    current_error = error
+    while current_error is not None:
+        if isinstance(current_error, TimeoutError):
+            return True
+        current_error = current_error.__cause__ or current_error.__context__
+    return False
+
+
+def _failed_section(query, error):
+    is_timeout = _is_timeout_error(error)
+    return {
+        "sub_query": query,
+        "status": "timeout" if is_timeout else "error",
+        "message": _TIMEOUT_MESSAGE if is_timeout else _ERROR_MESSAGE,
+        "comparison": None,
+        "sources": [],
+    }
 
 
 def decompose_business_issue(
@@ -58,6 +94,13 @@ def decompose_business_issue(
     if not isinstance(issue, str):
         raise ValueError("issueには文字列を指定してください。")
     normalized_issue = issue.strip()
+    issue_without_punctuation = normalized_issue.rstrip(" 。？！?！")
+    for ending in _ISSUE_ENDINGS:
+        if issue_without_punctuation.endswith(ending):
+            normalized_issue = issue_without_punctuation[: -len(ending)].rstrip(
+                " 。？！?！"
+            )
+            break
     if template_key is not None and not isinstance(template_key, str):
         raise ValueError("template_keyには文字列またはNoneを指定してください。")
 
@@ -230,6 +273,9 @@ def _build_report_markdown(issue, sections):
     missing_sections = [
         section for section in sections if section["status"] == "not_found"
     ]
+    failed_sections = [
+        section for section in sections if section["status"] in {"timeout", "error"}
+    ]
     common_count = sum(
         len(section["comparison"].get("common_points", []))
         for section in found_sections
@@ -248,7 +294,7 @@ def _build_report_markdown(issue, sections):
         "## エグゼクティブサマリー",
         f"- 経営課題: {_markdown_cell(issue.strip())}",
         f"- 調査論点: {len(sections)}件中、根拠チャンクあり {len(found_sections)}件、"
-        f"なし {len(missing_sections)}件",
+        f"なし {len(missing_sections)}件、取得失敗 {len(failed_sections)}件",
         f"- 抽出した比較結果: 共通点 {common_count}件、相違点 {difference_count}件、"
         f"固有点 {unique_count}件",
         "",
@@ -265,13 +311,17 @@ def _build_report_markdown(issue, sections):
         )
         if section["status"] == "not_found":
             lines.append(f"- {_NOT_FOUND_MESSAGE}")
+        elif section["status"] in {"timeout", "error"}:
+            lines.append(f"- {section['message']}")
         else:
             _append_comparison(lines, section["comparison"])
 
     lines.extend(["", "## 根拠不足・要確認事項"])
-    if missing_sections:
-        for section in missing_sections:
-            lines.append(f"- {_markdown_cell(section['sub_query'])}: {_NOT_FOUND_MESSAGE}")
+    unresolved_sections = missing_sections + failed_sections
+    if unresolved_sections:
+        for section in unresolved_sections:
+            message = section.get("message", _NOT_FOUND_MESSAGE)
+            lines.append(f"- {_markdown_cell(section['sub_query'])}: {message}")
     else:
         lines.append("- 検索対象の論点で、根拠チャンクが見つからない項目はありません。")
 
@@ -315,7 +365,11 @@ def build_management_report(
 
     sections = []
     for query in sub_queries:
-        chunks = search_fn(query, document_ids=document_ids)
+        try:
+            chunks = search_fn(query, document_ids=document_ids)
+        except (OSError, RuntimeError) as error:
+            sections.append(_failed_section(query, error))
+            continue
         if not isinstance(chunks, list):
             raise RuntimeError(f"検索結果がリストではありません: {query}")
         if not chunks:
@@ -330,11 +384,15 @@ def build_management_report(
             )
             continue
 
-        comparison = comparator_fn(
-            query,
-            chunks,
-            document_ids=document_ids,
-        )
+        try:
+            comparison = comparator_fn(
+                query,
+                chunks,
+                document_ids=document_ids,
+            )
+        except (OSError, RuntimeError) as error:
+            sections.append(_failed_section(query, error))
+            continue
         if not isinstance(comparison, dict):
             raise RuntimeError(f"資料比較の結果が辞書ではありません: {query}")
         sections.append(

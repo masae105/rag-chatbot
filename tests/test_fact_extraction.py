@@ -1,7 +1,9 @@
 import json
+import os
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
+from app.generation.fact_extractor import _call_ollama
 from app.generation.generate_answer import (
     ANSWER_RESPONSE_SCHEMA,
     FACTS_RESPONSE_SCHEMA,
@@ -48,6 +50,28 @@ def claim(text, reference, quote):
 
 
 class DirectAnswerTests(unittest.TestCase):
+    def test_ollama_timeout_uses_environment_value_and_defaults_to_180(self):
+        response = MagicMock()
+        response.__enter__.return_value = response
+        response.read.return_value = b'{"response":"{}"}'
+        cases = (({}, 180.0), ({"OLLAMA_TIMEOUT": "240"}, 240.0))
+
+        for environment, expected_timeout in cases:
+            with (
+                self.subTest(environment=environment),
+                patch.dict(os.environ, environment, clear=True),
+                patch(
+                    "app.generation.fact_extractor.urlopen",
+                    return_value=response,
+                ) as urlopen_mock,
+            ):
+                _call_ollama("prompt", {})
+
+            self.assertEqual(
+                urlopen_mock.call_args.kwargs["timeout"],
+                expected_timeout,
+            )
+
     def test_two_stage_ollama_calls_answer_from_chunks_and_map_sources(self):
         stage1_response = json.dumps(
             {

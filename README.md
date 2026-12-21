@@ -108,13 +108,17 @@
 
 ### ② 環境変数の設定
 
-`.env.example` をコピーして `.env` を作成し、`POSTGRES_PASSWORD` と `DATABASE_URL` のパスワード部分を任意の値に変更してください（実際のパスワードはGitHubに公開しないでください）。
+`.env.example` をコピーして `.env` を作成し、`POSTGRES_PASSWORD` と `DATABASE_URL` のパスワード部分を任意の値に変更してください（実際のパスワードはGitHubに公開しないでください）。アプリケーション起動時に `.env` は自動で読み込まれます。
 
     Copy-Item .env.example .env
 
 PowerShell上で環境変数を設定する場合は以下も実行します。
 
     $env:DATABASE_URL = "postgresql://rag_user:設定したパスワード@localhost:5433/rag_db"
+
+ローカルLLMの応答待ち時間は `OLLAMA_TIMEOUT`（秒）で変更できます。未設定時は180秒です。
+
+    $env:OLLAMA_TIMEOUT = "240"
 
 ### ③ PostgreSQLの起動とテーブル作成
 

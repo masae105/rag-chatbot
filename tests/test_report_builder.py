@@ -16,9 +16,49 @@ class ReportBuilderTests(unittest.TestCase):
         )
 
         self.assertEqual(len(generic), 5)
-        self.assertTrue(all("省力化投資の効果を知りたい" in query for query in generic))
+        self.assertEqual(
+            generic[0],
+            "省力化投資の効果の現状・導入状況と最近の推移",
+        )
+        self.assertTrue(all("知りたい" not in query for query in generic))
+        organized = decompose_business_issue("生成AIの活用を整理したい。")
+        self.assertEqual(
+            organized[0],
+            "生成AIの活用の現状・導入状況と最近の推移",
+        )
         self.assertEqual(len(templated), 5)
         self.assertTrue(all("補助金・支援策" in query for query in templated))
+
+    def test_report_continues_after_query_timeout_and_transient_error(self):
+        chunks = [{"document_id": "DOC-001", "content": "根拠文。"}]
+        comparison = {
+            "documents": {},
+            "common_points": [],
+            "differences": [],
+            "unique_points": [],
+        }
+
+        timeout_error = RuntimeError("Ollama request failed")
+        timeout_error.__cause__ = TimeoutError("timed out")
+        search_fn = Mock(return_value=chunks)
+        comparator_fn = Mock(
+            side_effect=[timeout_error, RuntimeError("temporary error"), comparison]
+        )
+
+        report = build_management_report(
+            "課題",
+            ["論点1", "論点2", "論点3"],
+            search_fn,
+            comparator_fn=comparator_fn,
+        )
+
+        self.assertEqual(
+            [section["status"] for section in report["sections"]],
+            ["timeout", "error", "found"],
+        )
+        self.assertEqual(comparator_fn.call_count, 3)
+        self.assertIn("取得失敗（タイムアウト）", report["report_markdown"])
+        self.assertIn("取得失敗（一時エラー）", report["report_markdown"])
 
     def test_report_compares_found_queries_and_marks_missing_evidence(self):
         source = {

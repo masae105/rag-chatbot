@@ -1,7 +1,12 @@
 import logging
 import os
 
+from dotenv import load_dotenv
+
 from app.ingest.embed_chunks import get_embeddings
+
+
+load_dotenv()
 
 
 logger = logging.getLogger(__name__)

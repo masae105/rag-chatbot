@@ -1,5 +1,6 @@
 import json
 import logging
+import os
 from urllib.request import Request, urlopen
 
 from .citation_matcher import _is_valid_citation, _resolve_verbatim_quote
@@ -55,7 +56,9 @@ def _call_ollama(prompt, response_format):
     )
 
     try:
-        with urlopen(request, timeout=120) as response:
+        with urlopen(
+            request, timeout=float(os.environ.get("OLLAMA_TIMEOUT", "180"))
+        ) as response:
             response_data = json.loads(response.read().decode("utf-8"))
     except (OSError, TimeoutError, UnicodeDecodeError, json.JSONDecodeError) as error:
         logger.exception("Ollamaへのリクエストに失敗しました。")
