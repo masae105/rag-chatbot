@@ -167,6 +167,10 @@ Ollamaを起動した状態で、以下の2モデルを取得します。
 
     python -m app.ingest.embed_chunks
 
+既存資料を残したまま別のPDFを追加する場合は、リポジトリ直下から次のように実行します。指定した文書IDの既存チャンクのみを同一トランザクション内で置き換えます。
+
+    python -m app.ingest.embed_chunks --pdf data\xxx.pdf --doc-id DOC-002
+
 ### ⑥ アプリケーションの起動
 
     streamlit run streamlit_app.py

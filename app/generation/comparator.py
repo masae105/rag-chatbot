@@ -1,5 +1,13 @@
+import re
+
 from .citation_matcher import _normalize_for_evidence_match
 from .fact_extractor import _extract_verified_facts
+
+
+def _normalize_comparison_text(text):
+    """比較判定用に空白・軽微な句読点の揺れを吸収する。"""
+    normalized = _normalize_for_evidence_match(text)
+    return re.sub(r"[、。,.]", "", normalized)
 
 
 def _fact_statement(fact_record):
@@ -156,8 +164,8 @@ def compare_documents(
                     }
                 ],
             }
-            topic_key = _normalize_for_evidence_match(record["topic"])
-            statement_key = _normalize_for_evidence_match(_fact_statement(record))
+            topic_key = _normalize_comparison_text(record["topic"])
+            statement_key = _normalize_comparison_text(_fact_statement(record))
             record_key = (topic_key, statement_key)
             if record_key in fact_indices:
                 existing = facts[fact_indices[record_key]]
@@ -188,7 +196,7 @@ def compare_documents(
         statements = {}
         for entry in entries:
             statement = _fact_statement(entry["record"])
-            statement_key = _normalize_for_evidence_match(statement)
+            statement_key = _normalize_comparison_text(statement)
             statements.setdefault(statement_key, []).append(entry)
 
         if len(document_ids_for_topic) == 1:
@@ -204,11 +212,13 @@ def compare_documents(
                 )
             continue
 
-        for statement_entries in statements.values():
+        common_statement_keys = set()
+        for statement_key, statement_entries in statements.items():
             source_document_ids = list(
                 dict.fromkeys(entry["document_id"] for entry in statement_entries)
             )
             if len(source_document_ids) > 1:
+                common_statement_keys.add(statement_key)
                 sources = []
                 for entry in statement_entries:
                     for source in entry["record"]["sources"]:
@@ -223,6 +233,14 @@ def compare_documents(
                 )
 
         if len(statements) > 1:
+            difference_entries = [
+                entry
+                for entry in entries
+                if _normalize_comparison_text(_fact_statement(entry["record"]))
+                not in common_statement_keys
+            ]
+            if not difference_entries:
+                continue
             differences.append(
                 {
                     "topic": topic,
@@ -233,7 +251,7 @@ def compare_documents(
                             "quote": entry["record"]["quote"],
                             "sources": entry["record"]["sources"],
                         }
-                        for entry in entries
+                        for entry in difference_entries
                     ],
                 }
             )

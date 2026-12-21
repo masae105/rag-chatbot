@@ -158,6 +158,28 @@ def split_text(text, chunk_size=500):
     return chunks
 
 
+def build_chunks(pdf_path, document_id):
+    """PDFの各ページを分割し、指定した文書ID付きのチャンクを返す。"""
+    reader = PdfReader(pdf_path)
+    all_chunks = []
+
+    for page_number, page in enumerate(reader.pages, start=1):
+        page_text = normalize_text(page.extract_text() or "")
+        chunks = split_text(page_text)
+
+        for chunk_index, chunk in enumerate(chunks, start=1):
+            all_chunks.append(
+                {
+                    "document_id": document_id,
+                    "page_number": page_number,
+                    "chunk_index": chunk_index,
+                    "text": chunk,
+                }
+            )
+
+    return all_chunks
+
+
 def main():
     # プロジェクトのルートフォルダ
     project_root = Path(__file__).resolve().parents[2]
@@ -169,26 +191,7 @@ def main():
         print("PDFファイルが見つかりません。")
         return
 
-    # PDF読み込み
-    reader = PdfReader(pdf_path)
-
-    all_chunks = []
-
-        # ページごとにチャンク化
-    for page_number, page in enumerate(reader.pages, start=1):
-        page_text = page.extract_text() or ""
-
-        page_text = normalize_text(page_text)
-
-        chunks = split_text(page_text)
-
-        for chunk_index, chunk in enumerate(chunks, start=1):
-            all_chunks.append({
-                "document_id": "DOC-001",
-                "page_number": page_number,
-                "chunk_index": chunk_index,
-                "text": chunk
-            })
+    all_chunks = build_chunks(pdf_path, "DOC-001")
 
     # チャンクをUTF-8のJSONファイルに保存
     output_path = project_root / "data" / "chunks.json"

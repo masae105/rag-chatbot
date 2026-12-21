@@ -1,8 +1,11 @@
+import argparse
 import json
 import os
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
+
+from app.ingest.chunker import build_chunks
 
 
 API_URL = "http://localhost:11434/api/embed"
@@ -125,13 +128,33 @@ def save_chunks(chunks, embeddings, database_url):
     return len(rows)
 
 
-def main():
+def main(argv=None):
     """チャンクをEmbedding化し、確認結果とDB登録件数を表示する。"""
+    parser = argparse.ArgumentParser(
+        description="チャンクをEmbedding化してPostgreSQLに登録します。"
+    )
+    parser.add_argument("--pdf", type=Path, help="追加登録するPDFファイル")
+    parser.add_argument("--doc-id", help="PDFに割り当てる文書ID")
+    args = parser.parse_args(argv)
+    if (args.pdf is None) != (args.doc_id is None):
+        parser.error("--pdf と --doc-id はセットで指定してください。")
+    if args.doc_id is not None and not args.doc_id.strip():
+        parser.error("--doc-idには空でない文字列を指定してください。")
+
     project_root = Path(__file__).resolve().parents[2]
-    input_path = project_root / "data" / "chunks.json"
+    if args.pdf is None:
+        input_path = project_root / "data" / "chunks.json"
+    else:
+        input_path = args.pdf.resolve()
 
     try:
-        chunks = load_chunks(input_path)
+        if args.pdf is None:
+            chunks = load_chunks(input_path)
+        else:
+            chunks = build_chunks(input_path, args.doc_id)
+            if not chunks:
+                print(f"PDFからチャンクを抽出できませんでした: {input_path}")
+                return
         texts = [chunk["text"] for chunk in chunks]
         embeddings = get_embeddings(texts)
     except FileNotFoundError:
