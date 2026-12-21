@@ -102,7 +102,12 @@ def display_management_report(report):
     st.subheader("論点ごとの根拠状況")
     for section in report["sections"]:
         status = section["status"]
-        status_label = "✅ found" if status == "found" else "⚠️ not_found"
+        status_label = {
+            "found": "✅ found",
+            "not_found": "⚠️ not_found",
+            "timeout": "⏱️ timeout",
+            "error": "❌ error",
+        }.get(status, f"❌ {status}")
         with st.expander(f"{status_label} — {section['sub_query']}"):
             if status == "found":
                 comparison = section.get("comparison") or {}
@@ -112,8 +117,10 @@ def display_management_report(report):
                 sources = section.get("sources", [])
                 if sources:
                     st.caption(f"出典: {format_sources(sources)}")
-            else:
+            elif status == "not_found":
                 st.warning(section.get("message", "資料に記載なし（要別途調査）"))
+            else:
+                st.error(section.get("message", "取得失敗"))
 
     st.subheader("レポートプレビュー")
     st.markdown(report["report_markdown"])

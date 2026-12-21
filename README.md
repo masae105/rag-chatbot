@@ -120,6 +120,23 @@ PowerShell上で環境変数を設定する場合は以下も実行します。
 
     $env:OLLAMA_TIMEOUT = "240"
 
+検索結果に含める最低類似度は `SIMILARITY_THRESHOLD`（コサイン類似度、-1〜1）で変更できます。実測結果（資料外: 約0.41〜0.46、資料内: 約0.71〜0.76）を踏まえ、デフォルトを `0.55` にしました。実機では資料外質問を除外し、DOC-001の通常質問はヒットすることを確認しています。
+
+PostgreSQLとOllamaを起動し、次のコードをリポジトリ直下のPython REPLで実行すると、しきい値適用前の上位5候補の類似度・距離と採否を確認できます。しきい値は `.env` の `SIMILARITY_THRESHOLD` で調整できます。
+
+```python
+import logging
+from app.retrieval.search_chunks import search_chunks
+
+logging.basicConfig(level=logging.INFO)
+for question in (
+    "従業員100人以下の中小企業におけるDX推進の課題",
+    "従業員100人以下の中小企業における海外進出と為替リスク対策を整理したい",
+):
+    print(f"\n質問: {question}")
+    search_chunks(question, limit=10, document_ids=["DOC-001"])
+```
+
 ### ③ PostgreSQLの起動とテーブル作成
 
 Docker ComposeでPostgreSQL 17 + pgvectorコンテナ（ホスト側ポート `5433`）を起動し、テーブルを作成します。
@@ -168,7 +185,7 @@ Ollamaを起動した状態で、以下の2モデルを取得します。
 ## 7. 主な改善・検証実績
 
 - **保守性の改善：** 肥大化していた回答生成ロジックを責務ごとにモジュール分割（事実抽出・引用照合・根拠検証・資料比較・レポート生成）。
-- **テスト・品質確認：** 全42件の単体・関連テストが通過。`python -m compileall .` および `git diff --check` のクリアを確認済み。
+- **テスト・品質確認：** 全44件の単体・関連テストが通過。`python -m compileall .` および `git diff --check` のクリアを確認済み。
 - **運用性・耐障害性の向上：** `python-dotenv` による `.env` 自動読み込み、`OLLAMA_TIMEOUT` の環境変数化、レポート生成時の論点別タイムアウト継続処理、自由入力の論点語尾整形を実装。
 
 ---

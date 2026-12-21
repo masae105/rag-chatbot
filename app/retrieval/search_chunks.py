@@ -65,6 +65,10 @@ def search_chunks(question, limit=5, document_ids: list[str] | None = None):
     if document_ids == []:
         return []
 
+    similarity_threshold = float(os.environ.get("SIMILARITY_THRESHOLD", "0.55"))
+    if not -1 <= similarity_threshold <= 1:
+        raise ValueError("SIMILARITY_THRESHOLDには-1から1の数値を指定してください。")
+
     # 取り込み時と同じ関数で質問文をベクトルに変換する。
     query_embedding = get_embeddings([question])[0]
 
@@ -154,14 +158,38 @@ def search_chunks(question, limit=5, document_ids: list[str] | None = None):
         raise RuntimeError(f"PostgreSQLの類似検索に失敗しました: {error}") from error
 
     # pgvectorのコサイン距離から、値が大きいほど似ている類似度を求める。
-    return [
-        {
-            "document_id": document_id,
-            "page_number": page_number,
-            "chunk_number": chunk_number,
-            "content": content,
-            "distance": distance,
-            "similarity": 1 - distance,
-        }
-        for document_id, page_number, chunk_number, content, distance in rows
-    ]
+    logger.info(
+        "類似度しきい値適用前: 候補数=%d, SIMILARITY_THRESHOLD=%.3f",
+        len(rows),
+        similarity_threshold,
+    )
+    results = []
+    for rank, (document_id, page_number, chunk_number, content, distance) in enumerate(
+        rows, start=1
+    ):
+        similarity = 1 - distance
+        if rank <= 5:
+            logger.info(
+                "候補%d: document=%s page=%s chunk=%s similarity=%.4f "
+                "distance=%.4f 判定=%s",
+                rank,
+                document_id,
+                page_number,
+                chunk_number,
+                similarity,
+                distance,
+                "採用" if similarity >= similarity_threshold else "除外",
+            )
+        if similarity < similarity_threshold:
+            continue
+        results.append(
+            {
+                "document_id": document_id,
+                "page_number": page_number,
+                "chunk_number": chunk_number,
+                "content": content,
+                "distance": distance,
+                "similarity": similarity,
+            }
+        )
+    return results
