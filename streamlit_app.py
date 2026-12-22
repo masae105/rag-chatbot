@@ -1,6 +1,7 @@
 import streamlit as st
 from dotenv import load_dotenv
 
+from app.generation.answer_service import generate_answer_with_relevance
 from app.generation.comparator import compare_documents
 from app.generation.generate_answer import generate_answer
 from app.generation.report_builder import (
@@ -8,7 +9,11 @@ from app.generation.report_builder import (
     build_management_report,
     decompose_business_issue,
 )
-from app.retrieval.search_chunks import list_document_ids, search_chunks
+from app.retrieval.search_chunks import (
+    list_document_ids,
+    search_chunks,
+    search_chunks_hybrid,
+)
 
 
 load_dotenv()
@@ -27,6 +32,8 @@ if "pending_mode" not in st.session_state:
     st.session_state.pending_mode = None
 if "pending_document_ids" not in st.session_state:
     st.session_state.pending_document_ids = []
+if "pending_retrieval_mode" not in st.session_state:
+    st.session_state.pending_retrieval_mode = None
 if "management_report" not in st.session_state:
     st.session_state.management_report = None
 if "management_report_queries" not in st.session_state:
@@ -40,6 +47,17 @@ mode = st.sidebar.radio(
     "モード",
     ["通常質問", "資料比較", "経営課題レポート生成"],
     key="mode",
+)
+retrieval_mode = st.sidebar.radio(
+    "検索方式",
+    ["hybrid", "vector"],
+    format_func=lambda value: (
+        "ハイブリッド（ベクトル + BM25 + RRF）"
+        if value == "hybrid"
+        else "ベクトル（従来方式）"
+    ),
+    help="ベクトル方式では既存の類似度しきい値判定を使用します。",
+    key="retrieval_mode",
 )
 selected_document_ids = st.sidebar.multiselect(
     "対象資料",
@@ -136,6 +154,8 @@ def display_management_report(report):
 def display_message(message):
     with st.chat_message(message["role"]):
         st.markdown(message["content"])
+        if message.get("retrieval_info"):
+            st.caption(message["retrieval_info"])
         for source in message.get("sources", []):
             caption = (
                 f"{source['reference']} · 文書ID: {source['document_id']} · "
@@ -192,7 +212,12 @@ if mode == "経営課題レポート生成":
                         document_ids or available_document_ids or None
                     )
                     limit = 5 * len(target_document_ids) if target_document_ids else 5
-                    return search_chunks(
+                    search_function = (
+                        search_chunks_hybrid
+                        if retrieval_mode == "hybrid"
+                        else search_chunks
+                    )
+                    return search_function(
                         query,
                         limit=limit,
                         document_ids=target_document_ids,
@@ -237,6 +262,7 @@ if question and question.strip() and not st.session_state.processing:
     st.session_state.pending_question = question
     st.session_state.pending_mode = mode
     st.session_state.pending_document_ids = selected_document_ids
+    st.session_state.pending_retrieval_mode = retrieval_mode
     st.session_state.processing = True
     st.rerun()
 
@@ -244,6 +270,9 @@ if st.session_state.pending_question is not None:
     pending_question = st.session_state.pending_question
     pending_mode = st.session_state.pending_mode or "通常質問"
     pending_document_ids = st.session_state.pending_document_ids
+    pending_retrieval_mode = (
+        st.session_state.pending_retrieval_mode or "hybrid"
+    )
 
     with st.chat_message("assistant"):
         with st.status("関連資料を検索しています…", expanded=True) as status:
@@ -261,7 +290,12 @@ if st.session_state.pending_question is not None:
                 status.update(label="比較対象が不足しています", state="complete")
             else:
                 try:
-                    chunks = search_chunks(
+                    search_function = (
+                        search_chunks_hybrid
+                        if pending_retrieval_mode == "hybrid"
+                        else search_chunks
+                    )
+                    chunks = search_function(
                         pending_question,
                         limit=(
                             5 * len(comparison_document_ids)
@@ -281,7 +315,10 @@ if st.session_state.pending_question is not None:
                     }
                     status.update(label="検索に失敗しました", state="error")
                 else:
-                    if not chunks:
+                    if not chunks and (
+                        pending_mode == "資料比較"
+                        or pending_retrieval_mode == "vector"
+                    ):
                         assistant_message = {
                             "role": "assistant",
                             "content": "関連する資料が見つかりませんでした。",
@@ -313,11 +350,20 @@ if st.session_state.pending_question is not None:
                             status.update(label="資料比較が完了しました", state="complete")
                     else:
                         status.update(
-                            label="回答を生成しています…",
+                            label=(
+                                "検索結果の根拠を確認しています…"
+                                if pending_retrieval_mode == "hybrid"
+                                else "回答を生成しています…"
+                            ),
                             state="running",
                         )
                         try:
-                            result = generate_answer(pending_question, chunks)
+                            answer_function = (
+                                generate_answer_with_relevance
+                                if pending_retrieval_mode == "hybrid"
+                                else generate_answer
+                            )
+                            result = answer_function(pending_question, chunks)
                         except Exception as error:
                             assistant_message = {
                                 "role": "assistant",
@@ -330,11 +376,40 @@ if st.session_state.pending_question is not None:
                                 "content": result["answer"],
                                 "sources": result["sources"],
                             }
-                            status.update(label="回答を作成しました", state="complete")
+                            if pending_retrieval_mode == "hybrid":
+                                relevance = result["relevance"]
+                                if result["abstained"]:
+                                    missing_terms = "、".join(
+                                        relevance["missing_terms"]
+                                    ) or "なし"
+                                    assistant_message["retrieval_info"] = (
+                                        "検索方式: hybrid · CRAG判定で棄権 "
+                                        f"(欠落語: {missing_terms}、"
+                                        f"カバー率: {relevance['coverage']:.2f})"
+                                    )
+                                    status.update(
+                                        label="根拠が不十分なため回答を見送りました",
+                                        state="complete",
+                                    )
+                                else:
+                                    assistant_message["retrieval_info"] = (
+                                        "検索方式: hybrid · CRAG判定で根拠あり "
+                                        f"(カバー率: {relevance['coverage']:.2f})"
+                                    )
+                                    status.update(
+                                        label="回答を作成しました",
+                                        state="complete",
+                                    )
+                            else:
+                                status.update(
+                                    label="回答を作成しました",
+                                    state="complete",
+                                )
 
     st.session_state.messages.append(assistant_message)
     st.session_state.pending_question = None
     st.session_state.pending_mode = None
     st.session_state.pending_document_ids = []
+    st.session_state.pending_retrieval_mode = None
     st.session_state.processing = False
     st.rerun()

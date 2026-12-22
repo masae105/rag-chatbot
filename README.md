@@ -52,8 +52,9 @@
 ### RAGの処理フロー
 
 1. **文書取り込み（`app/ingest/`）：** PDFからページ単位でテキストを抽出・正規化し、約500文字（オーバーラップ最大100文字）でチャンク分割後、Embeddingを生成してPostgreSQLへ登録します。
-2. **類似検索（`app/retrieval/search_chunks.py`）：** 標準モードでは質問文をベクトル化し、pgvectorのコサイン距離演算子 `<=>` で上位チャンクを取得します。評価用のハイブリッドモードでは、日本語文字バイグラムBM25の順位とベクトル順位をRRFで統合します。
-3. **2段階回答生成・検証（`app/generation/generate_answer.py`）：**
+2. **類似検索（`app/retrieval/search_chunks.py`）：** アプリの既定はハイブリッド検索で、日本語文字バイグラムBM25の順位とベクトル順位をRRFで統合します。サイドバーから従来のベクトル検索（pgvectorのコサイン距離演算子 `<=>` と類似度しきい値）にも切り替えられます。
+3. **検索後の根拠確認（`app/retrieval/relevance_check.py`）：** ハイブリッド検索の通常質問では、重要語の本文カバー率を確認します。根拠不足の場合は回答生成を行わず、「関連する資料が見つかりませんでした。」と応答します。
+4. **2段階回答生成・検証（`app/generation/generate_answer.py`）：**
    - **Stage 1（事実抽出と引用補正）：** JSON Schemaで出力形式を制御しつつ事実と引用を抽出し、LLMが要約・省略した引用をPython側で原文どおりの文へ補正・照合します。
    - **Stage 2（回答生成と検証）：** 関連するFactをグループ化して原文ベースの基準回答（skeleton）を作成したうえでLLMに回答文を生成させ、対象・比較対象・数値の対応や否定・程度・推量表現が損なわれていないかPythonで検証します（不合格時は基準回答へ安全にフォールバック）。
 
@@ -93,12 +94,14 @@ python -m tests.eval_retrieval --dataset docs/evaluations/test_questions.jsonl -
     ├── .gitignore                                         # Git除外設定
     ├── app/
     │   ├── generation/
+    │   │   ├── answer_service.py                           # CRAG判定後の回答生成制御
     │   │   └── generate_answer.py                         # 2段階回答生成・引用補正・根拠検証ロジック
     │   ├── ingest/
     │   │   ├── pdf_reader.py                              # PDFテキスト抽出
     │   │   ├── chunker.py                                 # 正規化・チャンク分割
     │   │   └── embed_chunks.py                            # Embedding生成・DB登録
     │   └── retrieval/
+    │       ├── relevance_check.py                         # 検索後の重要語カバー率判定
     │       └── search_chunks.py                           # ベクトル検索・BM25/RRFハイブリッド検索
     ├── data/                                              # 入力PDF・中間出力格納フォルダ（Git管理外）
     ├── docs/
@@ -137,7 +140,7 @@ PowerShell上で環境変数を設定する場合は以下も実行します。
 
     $env:OLLAMA_TIMEOUT = "240"
 
-検索結果に含める最低類似度は `SIMILARITY_THRESHOLD`（コサイン類似度、-1〜1）で変更できます。実測結果（資料外: 約0.41〜0.46、資料内: 約0.71〜0.76）を踏まえ、デフォルトを `0.55` にしました。実機では資料外質問を除外し、DOC-001の通常質問はヒットすることを確認しています。
+ベクトル検索の最低類似度は `SIMILARITY_THRESHOLD`（コサイン類似度、-1〜1）で変更できます。実測結果（資料外: 約0.41〜0.46、資料内: 約0.71〜0.76）を踏まえ、デフォルトを `0.55` にしました。ハイブリッド検索は候補をしきい値で落とさず、検索後のCRAG判定で根拠を確認します。
 
 検索精度は `tests/eval_retrieval.py` で評価できます。既定の `vector` は従来のベクトル検索、`hybrid` はベクトル検索と文字バイグラムBM25をRRF（`k=60`）で統合します。比較時は同じ評価用データセットとパラメータを指定してください。`test_questions.jsonl` は最終評価用として、検索パラメータの調整には使わないでください。
 
