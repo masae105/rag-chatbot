@@ -317,7 +317,7 @@ def search_chunks_hybrid(
     document_ids: list[str] | None = None,
     rrf_k=60,
 ):
-    """ベクトル検索と文字バイグラムBM25をRRFで統合して検索する。"""
+    """しきい値で候補を除外せず、ベクトル検索と文字バイグラムBM25をRRFで統合する。"""
     if not isinstance(question, str) or not question.strip():
         raise ValueError("質問文には空でない文字列を指定してください。")
     if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:
@@ -331,10 +331,6 @@ def search_chunks_hybrid(
         raise ValueError("rrf_kには1以上の整数を指定してください。")
     if document_ids == []:
         return []
-
-    similarity_threshold = float(os.environ.get("SIMILARITY_THRESHOLD", "0.55"))
-    if not -1 <= similarity_threshold <= 1:
-        raise ValueError("SIMILARITY_THRESHOLDには-1から1の数値を指定してください。")
 
     candidate_k = max(limit * 4, 20)
     query_embedding = get_embeddings([question])[0]
@@ -394,8 +390,4 @@ def search_chunks_hybrid(
         vector_results, keyword_results, rrf_k=rrf_k
     )
 
-    return [
-        result
-        for result in fused_results
-        if result["similarity"] >= similarity_threshold
-    ][:limit]
+    return fused_results[:limit]

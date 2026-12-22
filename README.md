@@ -146,6 +146,13 @@ python -m tests.eval_retrieval --dataset docs\evaluations\test_questions.jsonl -
 python -m tests.eval_retrieval --dataset docs\evaluations\test_questions.jsonl --mode hybrid
 ```
 
+棄権判定は既定の `--abstention-mode threshold`（類似度しきい値）に加え、`--abstention-mode crag`（検索後の重要語カバー率）でも評価できます。同じ検索モード・評価データで比較するには、次を実行します。
+
+```powershell
+python -m tests.eval_retrieval --dataset docs\evaluations\test_questions.jsonl --mode hybrid --abstention-mode threshold
+python -m tests.eval_retrieval --dataset docs\evaluations\test_questions.jsonl --mode hybrid --abstention-mode crag
+```
+
 PostgreSQLとOllamaを起動し、次のコードをリポジトリ直下のPython REPLで実行すると、しきい値適用前の上位5候補の類似度・距離と採否を確認できます。しきい値は `.env` の `SIMILARITY_THRESHOLD` で調整できます。
 
 ```python

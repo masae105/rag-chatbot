@@ -4,6 +4,7 @@ import math
 import os
 from pathlib import Path
 
+from app.retrieval.relevance_check import assess_retrieval_relevance
 from app.retrieval.search_chunks import search_chunks, search_chunks_hybrid
 
 
@@ -110,9 +111,17 @@ def validate_entry(entry, dataset_path, line_number):
         raise ValueError(f"{location}: out_of_scope questions must abstain")
 
 
-def evaluate_dataset(entries, top_k, threshold, mode="vector"):
+def evaluate_dataset(
+    entries,
+    top_k,
+    threshold,
+    mode="vector",
+    abstention_mode="threshold",
+):
     if mode not in {"vector", "hybrid"}:
         raise ValueError("mode must be 'vector' or 'hybrid'")
+    if abstention_mode not in {"threshold", "crag"}:
+        raise ValueError("abstention_mode must be 'threshold' or 'crag'")
 
     in_scope_count = 0
     hit_count = 0
@@ -129,9 +138,14 @@ def evaluate_dataset(entries, top_k, threshold, mode="vector"):
     try:
         for entry in entries:
             results = search_function(entry["question"], limit=top_k)
-            actual_abstention = not any(
-                result["similarity"] >= threshold for result in results
-            )
+            relevance = None
+            if abstention_mode == "crag":
+                relevance = assess_retrieval_relevance(entry["question"], results)
+                actual_abstention = not relevance["relevant"]
+            else:
+                actual_abstention = not any(
+                    result["similarity"] >= threshold for result in results
+                )
             matching_ranks = [
                 rank
                 for rank, result in enumerate(results, start=1)
@@ -169,29 +183,34 @@ def evaluate_dataset(entries, top_k, threshold, mode="vector"):
                 if actual_abstention:
                     correct_abstention_count += 1
                 else:
-                    errors.append(
-                        {
-                            "type": "false_answer",
-                            "id": entry["id"],
-                            "question": entry["question"],
-                            "top_similarity": max(
-                                result["similarity"] for result in results
-                            ),
-                            "threshold": threshold,
-                        }
-                    )
+                    error = {
+                        "type": "false_answer",
+                        "id": entry["id"],
+                        "question": entry["question"],
+                        "top_similarity": max(
+                            (result["similarity"] for result in results),
+                            default=None,
+                        ),
+                        "threshold": threshold,
+                    }
+                    if relevance is not None:
+                        error["missing_terms"] = relevance["missing_terms"]
+                        error["coverage"] = relevance["coverage"]
+                    errors.append(error)
             else:
                 answerable_count += 1
                 if actual_abstention:
                     false_abstention_count += 1
-                    errors.append(
-                        {
-                            "type": "誤棄権",
-                            "id": entry["id"],
-                            "question": entry["question"],
-                            "threshold": threshold,
-                        }
-                    )
+                    error = {
+                        "type": "誤棄権",
+                        "id": entry["id"],
+                        "question": entry["question"],
+                        "threshold": threshold,
+                    }
+                    if relevance is not None:
+                        error["missing_terms"] = relevance["missing_terms"]
+                        error["coverage"] = relevance["coverage"]
+                    errors.append(error)
     finally:
         if original_threshold is None:
             os.environ.pop("SIMILARITY_THRESHOLD", None)
@@ -202,6 +221,7 @@ def evaluate_dataset(entries, top_k, threshold, mode="vector"):
         "summary": {
             "questions": len(entries),
             "mode": mode,
+            "abstention_mode": abstention_mode,
             "top_k": top_k,
             "threshold": threshold,
             f"recall_at_{top_k}": hit_count / in_scope_count if in_scope_count else 0.0,
@@ -243,6 +263,12 @@ def main(argv=None):
         default="vector",
         help="Retrieval mode to evaluate",
     )
+    parser.add_argument(
+        "--abstention-mode",
+        choices=("threshold", "crag"),
+        default="threshold",
+        help="Abstention decision to evaluate",
+    )
     args = parser.parse_args(argv)
 
     dataset_path = args.dataset
@@ -256,6 +282,7 @@ def main(argv=None):
             args.top_k,
             args.threshold,
             mode=args.mode,
+            abstention_mode=args.abstention_mode,
         )
     except (OSError, ValueError, RuntimeError) as error:
         parser.error(str(error))
