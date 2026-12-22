@@ -52,7 +52,7 @@
 ### RAGの処理フロー
 
 1. **文書取り込み（`app/ingest/`）：** PDFからページ単位でテキストを抽出・正規化し、約500文字（オーバーラップ最大100文字）でチャンク分割後、Embeddingを生成してPostgreSQLへ登録します。
-2. **類似検索（`app/retrieval/search_chunks.py`）：** 質問文をベクトル化し、pgvectorのコサイン距離演算子 `<=>` を用いて上位5チャンクを取得します。
+2. **類似検索（`app/retrieval/search_chunks.py`）：** 標準モードでは質問文をベクトル化し、pgvectorのコサイン距離演算子 `<=>` で上位チャンクを取得します。評価用のハイブリッドモードでは、日本語文字バイグラムBM25の順位とベクトル順位をRRFで統合します。
 3. **2段階回答生成・検証（`app/generation/generate_answer.py`）：**
    - **Stage 1（事実抽出と引用補正）：** JSON Schemaで出力形式を制御しつつ事実と引用を抽出し、LLMが要約・省略した引用をPython側で原文どおりの文へ補正・照合します。
    - **Stage 2（回答生成と検証）：** 関連するFactをグループ化して原文ベースの基準回答（skeleton）を作成したうえでLLMに回答文を生成させ、対象・比較対象・数値の対応や否定・程度・推量表現が損なわれていないかPythonで検証します（不合格時は基準回答へ安全にフォールバック）。
@@ -61,6 +61,23 @@
 
 - **チャンク分割：** 基本サイズ約500文字・オーバーラップ最大100文字。ページ跨ぎを行わず、段落・文章・章見出しのまとまりを考慮して分割し、`document_id`・`page_number`・`chunk_number` を付与しています。
 - **テーブル構成（`docs/create_tables.sql`）：** `document_chunks` テーブルでチャンク本文（`content`）と1024次元ベクトル（`embedding`）を一元管理しています。
+
+### 評価・改善実績（ハイブリッド検索 + RRF）
+
+調整用の `docs/evaluations/dev_questions.jsonl` と評価用の `docs/evaluations/test_questions.jsonl` を分離し、評価用データ21問（numeric 5 / comparison 4 / definition 3 / multi_chunk 3 / out_of_scope 6）を `tests/eval_retrieval.py` で自動計測できるようにしました。
+
+`top_k=5`、`threshold=0.55` での評価結果：
+
+| モード | 検索方式 | Recall@5 | MRR | 棄権精度 | 誤棄権率 |
+| --- | --- | ---: | ---: | ---: | ---: |
+| vector | ベクトル検索単体 | 0.9333 | 0.6022 | 0.5000 | 0.0667 |
+| hybrid | ベクトル + キーワード検索 + RRF | 0.9333 | 0.7611 | 0.5000 | 0.0667 |
+
+Recall@5と棄権指標を維持したまま、MRRが **+0.1589** 向上し、正解チャンクの順位付けが改善しました。評価用データでの調整は避け、同じデータ・パラメータで比較してください。
+
+```powershell
+python -m tests.eval_retrieval --dataset docs/evaluations/test_questions.jsonl --mode hybrid
+```
 
 ---
 
@@ -82,7 +99,7 @@
     │   │   ├── chunker.py                                 # 正規化・チャンク分割
     │   │   └── embed_chunks.py                            # Embedding生成・DB登録
     │   └── retrieval/
-    │       └── search_chunks.py                           # pgvectorコサイン距離検索
+    │       └── search_chunks.py                           # ベクトル検索・BM25/RRFハイブリッド検索
     ├── data/                                              # 入力PDF・中間出力格納フォルダ（Git管理外）
     ├── docs/
     │   ├── create_tables.sql                              # テーブル・インデックス定義DDL
@@ -121,6 +138,13 @@ PowerShell上で環境変数を設定する場合は以下も実行します。
     $env:OLLAMA_TIMEOUT = "240"
 
 検索結果に含める最低類似度は `SIMILARITY_THRESHOLD`（コサイン類似度、-1〜1）で変更できます。実測結果（資料外: 約0.41〜0.46、資料内: 約0.71〜0.76）を踏まえ、デフォルトを `0.55` にしました。実機では資料外質問を除外し、DOC-001の通常質問はヒットすることを確認しています。
+
+検索精度は `tests/eval_retrieval.py` で評価できます。既定の `vector` は従来のベクトル検索、`hybrid` はベクトル検索と文字バイグラムBM25をRRF（`k=60`）で統合します。比較時は同じ評価用データセットとパラメータを指定してください。`test_questions.jsonl` は最終評価用として、検索パラメータの調整には使わないでください。
+
+```powershell
+python -m tests.eval_retrieval --dataset docs\evaluations\test_questions.jsonl --mode vector
+python -m tests.eval_retrieval --dataset docs\evaluations\test_questions.jsonl --mode hybrid
+```
 
 PostgreSQLとOllamaを起動し、次のコードをリポジトリ直下のPython REPLで実行すると、しきい値適用前の上位5候補の類似度・距離と採否を確認できます。しきい値は `.env` の `SIMILARITY_THRESHOLD` で調整できます。
 

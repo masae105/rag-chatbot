@@ -1,0 +1,5 @@
+{"id":"D-001","split":"dev","category":"comparison","question":"従業員規模によって、DXの成果が出ている割合にはどのような違いがありますか？","expected_doc_id":"DOC-001","expected_pages":[2],"should_abstain":false}
+{"id":"D-002","split":"dev","category":"multi_chunk","question":"従業員100人以下の企業では、DXの成果の有無によって組織連携の実施割合や推進体制にどのような違いがありますか？","expected_doc_id":"DOC-001","expected_pages":[4,7],"should_abstain":false}
+{"id":"D-003","split":"dev","category":"comparison","question":"SaaSやパブリッククラウドを活用する企業では、ITシステムの迅速な更新や段階的な拡張の達成度にどのような差がありますか？","expected_doc_id":"DOC-001","expected_pages":[5],"should_abstain":false}
+{"id":"D-004","split":"dev","category":"out_of_scope","question":"2024年の日本全国の年間降水量は何ミリですか？","expected_doc_id":null,"expected_pages":[],"should_abstain":true}
+{"id":"D-005","split":"dev","category":"out_of_scope","question":"火星の衛星フォボスの直径は何キロメートルですか？","expected_doc_id":null,"expected_pages":[],"should_abstain":true}
