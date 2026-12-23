@@ -1,0 +1,26 @@
+[
+  {
+    "chunk_size": 300,
+    "overlap": 60,
+    "num_chunks": 100,
+    "num_questions": 7,
+    "recall_at_5": 1.0,
+    "mrr": 0.619
+  },
+  {
+    "chunk_size": 500,
+    "overlap": 100,
+    "num_chunks": 60,
+    "num_questions": 7,
+    "recall_at_5": 1.0,
+    "mrr": 0.3452
+  },
+  {
+    "chunk_size": 800,
+    "overlap": 160,
+    "num_chunks": 39,
+    "num_questions": 7,
+    "recall_at_5": 1.0,
+    "mrr": 0.3929
+  }
+]
