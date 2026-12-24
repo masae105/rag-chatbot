@@ -24,3 +24,13 @@ CREATE TABLE IF NOT EXISTS document_chunks (
     -- 行の登録時に現在日時を自動で設定します。
     created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+
+-- コサイン距離演算子（<=>）向けの近似最近傍索引です。
+-- HNSWは空テーブルや少数行でも作成でき、listsの事前調整が要りません。
+-- pgvector 0.5.0未満でHNSWが使えない場合は、行数が増えてから
+-- IVFFlat（vector_cosine_ops）への置き換えを検討します。
+-- m / ef_construction はpgvectorの既定値です。
+CREATE INDEX IF NOT EXISTS document_chunks_embedding_hnsw_idx
+    ON document_chunks
+    USING hnsw (embedding vector_cosine_ops)
+    WITH (m = 16, ef_construction = 64);
