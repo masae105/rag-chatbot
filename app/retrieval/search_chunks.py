@@ -22,6 +22,24 @@ def _chunk_key(chunk):
         chunk["chunk_number"],
     )
 
+def _normalize_content(text):
+    normalized = unicodedata.normalize("NFKC", text or "")
+    return " ".join(normalized.split())
+
+
+def _deduplicate_by_content(results, limit):
+    unique_results = []
+    seen_contents = set()
+    for result in results:
+        key = _normalize_content(result.get("content", ""))
+        if key and key in seen_contents:
+            continue
+        if key:
+            seen_contents.add(key)
+        unique_results.append(result)
+        if len(unique_results) >= limit:
+            break
+    return unique_results
 
 def _fetch_vector_rows(cursor, query_vector, limit, document_ids):
     if document_ids is None:
@@ -390,4 +408,4 @@ def search_chunks_hybrid(
         vector_results, keyword_results, rrf_k=rrf_k
     )
 
-    return fused_results[:limit]
+    return _deduplicate_by_content(fused_results, limit)

@@ -45,7 +45,9 @@ def extract_current_pdf(pdf_path: Path, max_pages: int | None = None) -> tuple[s
 def extract_docling_markdown(pdf_path: Path) -> str:
     """Docling で PDF を Markdown 形式へ変換する。"""
     try:
-        from docling.document_converter import DocumentConverter
+        from docling.backend.pypdfium2_backend import PyPdfiumDocumentBackend
+        from docling.datamodel.base_models import InputFormat
+        from docling.document_converter import DocumentConverter, PdfFormatOption
     except ImportError as exc:
         raise RuntimeError(
             "docling がインストールされていません。\n"
@@ -53,7 +55,11 @@ def extract_docling_markdown(pdf_path: Path) -> str:
             "を実行してから再実行してください。"
         ) from exc
 
-    converter = DocumentConverter()
+    converter = DocumentConverter(
+        format_options={
+            InputFormat.PDF: PdfFormatOption(backend=PyPdfiumDocumentBackend)
+        }
+    )
     result = converter.convert(str(pdf_path))
     return result.document.export_to_markdown()
 

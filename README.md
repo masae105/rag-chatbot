@@ -359,12 +359,14 @@ Ollamaを起動した状態で、以下の2モデルを取得します。
 
 指標が高くても、利用者が納得しない回答は起きます。引用の文をほぼ写した回答は Faithfulness が高くても、質問が求める比較やもう一方の数値が抜けていれば実務では不十分です。話題が同じだと Answer Relevancy も高くなりやすい一方、別チャンクに実在する数値を取り違えても、その数値が検索結果のどこかにあれば Faithfulness は下がりません。棄権せず原文を長く並べた場合も、指標上は根拠に忠実に見えることがあります。画面の出典と原文の確認は引き続き必要です。
 
-- **今後の課題：** 複合質問の1件（`T-015`）はカバー率 `0.90` だったものの、未一致語（`"専門部署"`）の厳密一致チェックにより安全側へ棄権している。過学習を避けるため固有語の除外は行わず、今後は同義語・表記ゆれの吸収やチャンク構造の改善で対応予定。
 - **今後の改善ロードマップ：**
+
+> ※ 重複チャンク除去・Docling検証・ハイブリッド下でのチャンクサイズ比較の実測詳細と判断根拠は [docs/evaluation_report.md](docs/evaluation_report.md) にまとめています。
+
   - **ハイブリッド検索下でのチャンクサイズ再検証：** 本番構成（hybrid検索＋CRAG風関連性チェック）で 300文字設定を評価し、回答品質・引用照合への影響を確認する。
-  - **Ragas の本計測：** `eval/eval_ragas.py` で `test_questions.jsonl` の回答可能問を通し、`Faithfulness` と `Answer Relevancy` を記録する。先行のサンプル確認（`T-001`、ローカル Ollama `qwen2.5:3b-instruct` / `qwen3-embedding:0.6b`）では `answer_relevancy = 0.8877` と良好だった一方、`faithfulness = 0.0000` となった（実回答と `contexts` を目視確認したところ根拠どおりであり、3B判定モデルの JSON 推論・主張照合の揺れによるノイズと考えられる）。今後は全件計測時に判定モデルだけを大きくして再計測し、Python 側の決定論的な引用・数値チェックと併用する。
-  - **検索結果・DB内の重複チャンクの抑制：** Ragas 評価の `contexts` 確認時に、同一本文のチャンクが上位5件に重複して含まれているケース（例：`T-001` の資料1・2、資料3・4）が見つかった。今後は取り込み時の重複排除（テキストハッシュ等）または検索時の本文重複除去（`top_k` の実質的な情報量を増やす改善）を検討する。
-  - **Docling による文書構造抽出の検証：** 現行の `pypdf` ベース抽出と `Docling`（Markdown抽出）を比較するため、本番パイプラインとは独立した `eval/compare_docling.py` を用意済み。処理時間・メモリ使用量・表や見出しの再現度・既存チャンク設計との相性を確認する（任意で `pip install docling` 後に `python eval/compare_docling.py --pdf <対象PDFのパス> --max-pages 3 --save-dir eval/docling_out` を実行）。
+  - **Ragas の本計測：** `eval/eval_ragas.py` で `test_questions.jsonl` の回答可能問を通し、`Faithfulness` と `Answer Relevancy` を記録する。先行のサンプル確認（`T-001`、ローカル Ollama `qwen2.5:3b-instruct` / `qwen3-embedding:0.6b`）では重複除去前が `answer_relevancy = 0.8877`、重複除去後の再計測が `answer_relevancy = 0.6841`（回答が1文にコンパクト化した影響）となり、いずれも `faithfulness = 0.0000` だった（実回答と `contexts` を目視確認したところ根拠どおりであり、3B判定モデルの JSON 推論・主張照合の揺れによるノイズと考えられる）。今後は全件計測時に判定モデルだけを大きくして再計測し、Python 側の決定論的な引用・数値チェックと併用する。
+  - **検索結果・DB内の重複チャンクの抑制（検索側は対応済み）：** Ragas 評価の `contexts` 確認時に見つけた重複（例：`T-001` の資料1・2、資料3・4）に対し、`search_chunks_hybrid` へ本文の正規化・重複除去（`_normalize_content` / `_deduplicate_by_content`）を実装した。再計測で上位5件が重複ゼロ（実質3種類→5種類）に改善し、単体テスト63件も通過済み。今後は取り込み時（DB側）の重複排除も検討する。
+  - **Docling による文書構造抽出の検証（検証済み・現行維持）：** 現行の `pypdf` ベース抽出と比較するため、独立スクリプト `eval/compare_docling.py` を用意し Windows 環境（Anaconda Python）で `DOC-001_ipa_dxwp2023-sme.pdf` に対して検証した。標準の `docling-parse` バックエンドは Windows のアプリケーション制御ポリシーによりネイティブ DLL がブロックされ、代替の `PyPdfiumDocumentBackend` では後段のレイアウト解析で `torch` の初期化エラー（および OCR エンジン未検出）が発生した。以上より、現行の軽量・純 Python な `pypdf` 抽出を維持し、Docling は Linux / Docker 環境での再検証候補とする。
   - **pgvector のベクトル索引：** `docs/create_tables.sql` にコサイン距離用 HNSW 索引を定義済み。小規模データの間はシーケンシャルスキャンが選ばれることがあり、文書量が増えた段階で索引利用と `hnsw.ef_search` を確認する。
   - **埋め込みモデルの実測比較：** 選定表は前提とトレードオフの整理であり、モデル間の精度差は未計測。同一の `docs/evaluations/dev_questions.jsonl` で `qwen3-embedding:0.6b` と見送り候補（`bge-m3` など）の Recall@5 / MRR を比較する。
 
